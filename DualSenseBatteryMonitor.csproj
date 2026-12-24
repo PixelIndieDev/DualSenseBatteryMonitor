@@ -14,6 +14,7 @@
     <GenerateDocumentationFile>False</GenerateDocumentationFile>
     <ErrorReport>none</ErrorReport>
 	<Optimize>True</Optimize>
+	<ConcurrentGarbageCollection>False</ConcurrentGarbageCollection>
 	<Authors>PixelIndieDev</Authors>
     <VersionPrefix>5.5.0</VersionPrefix>
 	<ProduceReferenceAssembly>False</ProduceReferenceAssembly>

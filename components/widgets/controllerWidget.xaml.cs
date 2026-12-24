@@ -493,8 +493,8 @@ namespace DualSenseBatteryMonitor
                     EndPoint = new Point(1, 0)
                 };
 
-                brush.GradientStops.Add(new GradientStop(ColorFromHue(hue, 0.7), 0.0));
-                brush.GradientStops.Add(new GradientStop(ColorFromHue(hue, 0.9), 1.0));
+                brush.GradientStops.Add(new GradientStop(ColorFromHue(hue, 0.45), 0.0));
+                brush.GradientStops.Add(new GradientStop(ColorFromHue(hue, 0.6), 1.0));
 
 
                 brush.Freeze();
@@ -519,7 +519,7 @@ namespace DualSenseBatteryMonitor
             //Clamp to range of 0-100
             hue = Math.Clamp(hue, 0, 100);
 
-            double s = 1.0; // Full saturation
+            double s = 0.65; // Muted colors
             double v = darkness;
 
             int hi = (int)(hue / 60) % 6;

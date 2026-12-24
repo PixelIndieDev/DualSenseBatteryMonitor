@@ -47,6 +47,7 @@ namespace DualSenseBatteryMonitor
 
         private List<HidDevice> cachedDevices = new List<HidDevice>();
         private bool hidReadInProgress = false;
+        private readonly ControllerIdentityHelper controllerIdentityHelper = new ControllerIdentityHelper();
 
         // settings
         private readonly int setting_ShowBatteryStatusShowTime = 3; //in seconds
@@ -55,6 +56,10 @@ namespace DualSenseBatteryMonitor
 
         private int hidCheckCounter = 0;
         private const int hidCheckThreshold = BackupCheckTimeSec * 10;
+
+        //slow polling, used when the PS button does not need to be detected (see NeedsFastPolling)
+        private const int SlowCheckTimeMS = 1000; //1 second
+        private const int slowHidCheckThreshold = 5; //update battery levels every 5 seconds
 
         private readonly controllerWidget[] controllerWidgets = new controllerWidget[4];
 
@@ -73,7 +78,11 @@ namespace DualSenseBatteryMonitor
 
         //visibility
         private visibilityWindow getWindowFadingStatus = visibilityWindow.Invisible;
-        private const int visibilityFadeTime = 100; //in ms
+        private const int visibilityFadeTime = 400; //in ms
+
+        //discreet look
+        private const double overlayScale = 0.55; //1 = original size
+        private const double overlayOpacity = 0.75; //1 = fully opaque
 
         //errors
         private bool someoneHasErrorCode = false;
@@ -152,6 +161,9 @@ namespace DualSenseBatteryMonitor
 
             nodeviceBackupTimer.Tick += new EventHandler(onEndTimerBackupnoDevices);
             nodeviceBackupTimer.Interval = TimeSpan.FromSeconds(BackupCheckTimeSec);
+
+            //scale the content, the window itself is resized to match in DoStart() and UpdateWindowSize()
+            border_overlay.LayoutTransform = new System.Windows.Media.ScaleTransform(overlayScale, overlayScale);
 
             gradient_background.Freeze();
             backgroundHelper = new BackgroundHelper(gradient_background);
@@ -238,6 +250,7 @@ namespace DualSenseBatteryMonitor
             await Task.Delay(500); //0.5 seconds
 
             UpdateDeviceList();
+            hidCheckCounter = hidCheckThreshold; //show the new controller right after its first read
 
             //Are any controller connected
             if (cachedDevices.Any())
@@ -269,6 +282,7 @@ namespace DualSenseBatteryMonitor
             await Task.Delay(300); //0.3 seconds
 
             UpdateDeviceList();
+            hidCheckCounter = hidCheckThreshold; //the controller can still be connected over Bluetooth after unplugging the cable
 
             //remove disconencted controller
             HashSet<string> connectedPaths = cachedDevices.Select(d => d.DevicePath).ToHashSet();
@@ -304,7 +318,7 @@ namespace DualSenseBatteryMonitor
                     controllerWidgetHeight = controllerWidget.Height;
                     controllerWidgetWidth = controllerWidget.Width;
 
-                    Width = (controllerWidget.Width + 40);
+                    Width = (controllerWidget.Width + 40) * overlayScale;
                 }
 
                 double height = controllerWidget.Height;
@@ -392,9 +406,11 @@ namespace DualSenseBatteryMonitor
             try
             {
                 //Check for hid devices
-                cachedDevices = DeviceList.Local.GetHidDevices(1356).Where(d => // Vendor/Product ID
+                List<HidDevice> foundDevices = DeviceList.Local.GetHidDevices(1356).Where(d => // Vendor/Product ID
                                                     d.ProductID == 0x0CE6 || // DualSense normal
                                                     d.ProductID == 0x0DF2).ToList(); // DualSense Edge
+
+                cachedDevices = controllerIdentityHelper.RemoveDuplicates(foundDevices);
 
                 RemoveGeneralErrorCode(640);
 #if DEBUG
@@ -689,7 +705,7 @@ namespace DualSenseBatteryMonitor
 
         private void UpdateWindowSize(int amount_children)
         {
-            Height = amount_children * (controllerWidgetHeight + 10);
+            Height = amount_children * (controllerWidgetHeight + 10) * overlayScale;
         }
 
         private void ShouldShowWindow(bool lowBattery)
@@ -771,7 +787,7 @@ namespace DualSenseBatteryMonitor
                 SetWidgetAnimationsPaused(false);
                 OverlayPositionHelper.PositionOnSelectedMonitor(this);
                 WindowTopHelper.BringToTopNoFocus(this);
-                DoubleAnimation anim = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(visibilityFadeTime));
+                DoubleAnimation anim = new System.Windows.Media.Animation.DoubleAnimation(0, overlayOpacity, TimeSpan.FromMilliseconds(visibilityFadeTime));
                 anim.Completed += (s, a) =>
                 {
                     getWindowFadingStatus = visibilityWindow.Visible;
@@ -785,7 +801,7 @@ namespace DualSenseBatteryMonitor
         {
             if (getWindowFadingStatus == visibilityWindow.Visible)
             {
-                DoubleAnimation anim = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(visibilityFadeTime));
+                DoubleAnimation anim = new System.Windows.Media.Animation.DoubleAnimation(overlayOpacity, 0, TimeSpan.FromMilliseconds(visibilityFadeTime));
                 anim.Completed += (s, a) =>
                 {
                     Hide();
@@ -835,8 +851,19 @@ namespace DualSenseBatteryMonitor
             finally
             {
                 //Always restart, even if there was an error
-                if (updateTimerHID != null) updateTimerHID.Start();
+                if (updateTimerHID != null)
+                {
+                    updateTimerHID.Interval = TimeSpan.FromMilliseconds(NeedsFastPolling() ? PSButtonCheckTimeMS : SlowCheckTimeMS);
+                    updateTimerHID.Start();
+                }
             }
+        }
+
+        //Fast polling only exists to catch short PS button presses, which show the overlay
+        //Useless when the overlay is always visible or when no controller is connected
+        private bool NeedsFastPolling()
+        {
+            return cachedDevices.Count > 0 && !App.GetAlwaysShowOverlaySetting();
         }
 
         private async Task GetRawDataHID()
@@ -936,7 +963,7 @@ namespace DualSenseBatteryMonitor
             }
 
             hidCheckCounter++;
-            if (hidCheckCounter >= hidCheckThreshold)
+            if (hidCheckCounter >= (NeedsFastPolling() ? hidCheckThreshold : slowHidCheckThreshold))
             {
                 hidCheckCounter = 0;
                 await checkcontrollerFunction();
